@@ -10,10 +10,53 @@ from .services import links as links_service
 
 class IngestRequest(BaseModel):
     url: str = Field(..., description="URL o ID de YouTube")
+    title: str | None = None
+    description: str | None = None
+    thumbnail_url: str | None = None
+    duration_seconds: int | None = None
+    channel_id: str | None = None
+    channel_name: str | None = None
+    published_at: str | None = None
+    transcript: str | None = None
+    transcript_lang: str | None = None
+    auto_approve: bool = False
+    refresh_existing: bool = False
 
 
 class RecommendRequest(BaseModel):
     context: str = Field(..., description="Diagnóstico / dolor del lead")
+    exclude_video_ids: list[int] = Field(default_factory=list, description="IDs de vídeos a excluir")
+
+
+class UpdateLinkRequest(BaseModel):
+    message: str | None = None
+    context: str | None = None
+
+
+class RegisterBookingRequest(BaseModel):
+    appointment_id: str = Field(..., min_length=1, max_length=128)
+    contact_id: str | None = None
+    contact_name: str = ""
+    contact_phone: str = ""
+    contact_email: str = ""
+    calendar_id: str | None = None
+    calendar_name: str = ""
+    booked_at: str | None = None
+    appointment_start: str = Field(..., description="ISO-8601 de inicio de la cita")
+    appointment_timezone: str = "Europe/Madrid"
+    lead_context: str = ""
+    problem_summary: str = ""
+    first_link_id: int | None = None
+    first_video_id: int | None = None
+    mark_email_sent: bool = True
+
+
+class UpdateBookingRequest(BaseModel):
+    action: str = Field(..., description="cancel | reschedule | complete_opened | complete_not_opened")
+    appointment_start: str | None = None
+    second_link_id: int | None = None
+    second_video_id: int | None = None
+    reason: str | None = None
 
 
 class CreateLinkRequest(BaseModel):
@@ -64,6 +107,7 @@ def video_to_dict(v: ContentVideo) -> dict:
 
 def link_to_dict(link: TrackedContentLink) -> dict:
     return {
+        "id": link.id,
         "token": link.token,
         "opened": link.is_hot,  # ¿lo abrió un humano? (lo más práctico para GHL)
         "url": links_service.build_url(link.token, link.contact_id),

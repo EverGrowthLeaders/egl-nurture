@@ -22,3 +22,4 @@ youtube-transcript-api==0.6.2
 
 # Composición de la miniatura del preview (play + marca de agua YouTube)
 Pillow>=10.1
+tzdata>=2024.1

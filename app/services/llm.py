@@ -1,4 +1,4 @@
-"""Cliente de DeepInfra (DeepSeek) para clasificar vídeos y elegir el mejor para un lead.
+"""Cliente LLM (OpenAI GPT-6.1 Terra por defecto, o DeepInfra como respaldo).
 
 Endpoint compatible con OpenAI: {base_url}/chat/completions.
 Si no hay API key configurada, funciona en MODO DEMO (mock determinista) para
@@ -24,52 +24,79 @@ Devuelve un objeto con esta forma exacta:
   "summary": "resumen comercial en 2-3 frases: para quién es y qué problema resuelve",
   "stage": "pre-call" | "post-call" | "nurturing" | "reactivación",
   "pain_category": "el dolor principal (texto corto)",
-  "use_case": "cuándo y a quién mandar este vídeo (1-2 frases)",
+  "use_case": "cuándo y a quién mandar este vídeo (1-2 frases concretas)",
   "tags": [
-     {"name": "...", "type": "dolor"|"fase"|"objecion", "confidence": 0.0-1.0}
+     {"name": "nombre limpio SIN prefijo de tipo", "type": "dolor"|"fase"|"objecion", "confidence": 0.0-1.0}
   ]
 }
-Para 'tags' usa preferentemente las etiquetas del vocabulario que te paso; puedes proponer \
-nuevas si encajan mejor. No inventes datos que no estén en el vídeo."""
+Para 'tags' usa preferentemente etiquetas del vocabulario que te paso; puedes proponer \
+nuevas si encajan mejor. En 'name' pon SOLO la etiqueta (nunca incluyas 'dolor:' ni 'fase:'). \
+No inventes datos que no estén en el vídeo."""
 
-_RECOMMEND_SYSTEM = """Eres un sistema de "prescripción de contenido comercial": dado el \
-diagnóstico de un lead, eliges de una biblioteca el vídeo que mejor ataca su dolor y redactas \
-un mensaje corto y personalizado para acompañarlo. Respondes SIEMPRE en español y SOLO con \
-JSON válido.
+_RECOMMEND_SYSTEM = """Eres un sistema de "prescripción de contenido comercial" B2B para Ever Growth Leaders: \
+dado el diagnóstico completo de un lead (formulario de reserva, llamada de cualificación y/o conversación de WhatsApp), \
+eliges de la biblioteca de vídeos de YouTube de Germán Rupérez el vídeo que mejor ataca su problema y situación concreta \
+para que llegue mucho más cualificado y con contexto a la llamada consultiva. Respondes SIEMPRE en español y SOLO con JSON válido.
 
 Devuelve:
 {
   "video_id": <id entero del vídeo elegido>,
-  "reasoning": "por qué este vídeo encaja con el dolor del lead (1-2 frases)",
+  "reasoning": "por qué este vídeo encaja con el problema concreto del lead (1-2 frases)",
   "confidence": 0.0-1.0,
-  "alternatives": [<ids de 0-2 vídeos alternativos>]
+  "alternatives": [<ids de 0-2 vídeos alternativos distintos>]
 }
-Elige SOLO entre los vídeos que te paso. Si ninguno encaja bien, devuelve el más cercano con \
-confidence baja."""
+Reglas:
+- Elige SOLO entre los vídeos candidatos que te paso.
+- Prioriza vídeos directamente ligados al dolor, sector, objeción o cuello de botella comercial real del lead (no elijas siempre el vídeo genérico si existe uno mucho más específico para su problema).
+- Evita vídeos obsoletos o de noticias puntuales (p.ej. lanzamientos antiguos de modelos) salvo que el lead pregunte por eso explícitamente.
+- Si ninguno encaja de forma específica, elige el vídeo general más útil para preparar la sesión consultiva."""
 
 
-# ── Cliente HTTP a DeepInfra ─────────────────────────────────────────────────
+# ── Cliente HTTP compatible OpenAI (OpenAI / DeepInfra) ──────────────────────
 
 
 class LLMError(Exception):
     pass
 
 
+def _is_reasoning_style_model(model: str) -> bool:
+    low = (model or "").strip().lower()
+    return low.startswith(("gpt-5", "gpt-6", "o1", "o3", "o4"))
+
+
 def _chat(system: str, user: str, *, temperature: float = 0.3, max_tokens: int = 1200) -> dict:
-    """Llama al endpoint compatible OpenAI de DeepInfra y devuelve JSON parseado."""
-    url = f"{settings.deepinfra_base_url.rstrip('/')}/chat/completions"
-    payload = {
-        "model": settings.deepinfra_model,
+    """Llama a OpenAI (preferido) o DeepInfra y devuelve JSON parseado."""
+    provider = settings.llm_provider
+    if provider == "openai":
+        base_url = settings.openai_base_url.rstrip("/")
+        api_key = settings.openai_api_key.strip()
+        model = settings.openai_model.strip() or "gpt-6.1-terra"
+        provider_label = "OpenAI"
+    else:
+        base_url = settings.deepinfra_base_url.rstrip("/")
+        api_key = settings.deepinfra_api_key.strip()
+        model = settings.deepinfra_model.strip()
+        provider_label = "DeepInfra"
+
+    url = f"{base_url}/chat/completions"
+    payload: dict = {
+        "model": model,
         "messages": [
             {"role": "system", "content": system},
             {"role": "user", "content": user},
         ],
-        "temperature": temperature,
-        "max_tokens": max_tokens,
         "response_format": {"type": "json_object"},
     }
+    if _is_reasoning_style_model(model):
+        # Modelos GPT-5/GPT-6/o* usan max_completion_tokens (con margen para razonamiento)
+        # y solo aceptan temperatura por defecto (1).
+        payload["max_completion_tokens"] = max(max_tokens, 2500)
+    else:
+        payload["temperature"] = temperature
+        payload["max_tokens"] = max_tokens
+
     headers = {
-        "Authorization": f"Bearer {settings.deepinfra_api_key}",
+        "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
     }
     try:
@@ -77,9 +104,11 @@ def _chat(system: str, user: str, *, temperature: float = 0.3, max_tokens: int =
         resp.raise_for_status()
         content = resp.json()["choices"][0]["message"]["content"]
     except httpx.HTTPStatusError as err:
-        raise LLMError(f"DeepInfra respondió {err.response.status_code}: {err.response.text[:300]}") from err
+        raise LLMError(
+            f"{provider_label} ({model}) respondió {err.response.status_code}: {err.response.text[:300]}"
+        ) from err
     except (httpx.HTTPError, KeyError, IndexError) as err:
-        raise LLMError(f"Fallo llamando a DeepInfra: {err}") from err
+        raise LLMError(f"Fallo llamando a {provider_label} ({model}): {err}") from err
     return _parse_json(content)
 
 
@@ -128,9 +157,12 @@ def recommend_video(*, lead_context: str, candidates: list[dict]) -> dict:
     lines = []
     for c in candidates:
         tags = ", ".join(c.get("tags", [])) or "—"
+        dur_s = c.get("duration_seconds")
+        dur_txt = f"{int(dur_s) // 60}m{int(dur_s) % 60:02d}s" if dur_s else "—"
         lines.append(
-            f"- id={c['id']} | título: {c['title']}\n"
+            f"- id={c['id']} | título: {c['title']} ({dur_txt})\n"
             f"  resumen: {c.get('summary') or '—'}\n"
+            f"  cuándo usar: {c.get('use_case') or '—'}\n"
             f"  fase: {c.get('stage') or '—'} | dolor: {c.get('pain_category') or '—'} | tags: {tags}"
         )
     user = (
@@ -143,14 +175,23 @@ def recommend_video(*, lead_context: str, candidates: list[dict]) -> dict:
 
 # ── Normalización ────────────────────────────────────────────────────────────
 
+_TAG_PREFIX_RE = re.compile(r"^(?:dolor|fase|objecion|objeción)\s*:\s*", re.IGNORECASE)
+
 
 def _normalize_classification(data: dict) -> dict:
     tags = []
+    seen = set()
     for t in data.get("tags", []) or []:
-        name = str(t.get("name", "")).strip()
+        name = _TAG_PREFIX_RE.sub("", str(t.get("name", "")).strip()).strip()
         ttype = str(t.get("type", "")).strip().lower()
+        if ttype == "objeción":
+            ttype = "objecion"
         if not name or ttype not in ("dolor", "fase", "objecion"):
             continue
+        key = (name.lower(), ttype)
+        if key in seen:
+            continue
+        seen.add(key)
         try:
             conf = float(t.get("confidence", 0.7))
         except (TypeError, ValueError):

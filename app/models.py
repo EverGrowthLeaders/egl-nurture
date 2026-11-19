@@ -32,6 +32,13 @@ STATUS_PENDING = "pending_review"
 STATUS_ACTIVE = "active"
 STATUS_ARCHIVED = "archived"
 
+# Estados del seguimiento adaptativo pre-llamada (Slack).
+FOLLOWUP_PENDING = "pending"
+FOLLOWUP_SENT_OPENED = "sent_opened"
+FOLLOWUP_SENT_NOT_OPENED = "sent_not_opened"
+FOLLOWUP_SKIPPED_SHORT = "skipped_too_short"
+FOLLOWUP_CANCELLED = "cancelled"
+
 # Tipos de etiqueta.
 TAG_TYPES = ("dolor", "fase", "objecion")
 
@@ -222,3 +229,64 @@ class ContentClickEvent(Base):
     is_bot: Mapped[bool] = mapped_column(Boolean, default=False)
 
     link: Mapped["TrackedContentLink"] = relationship(back_populates="clicks")
+
+
+class NurtureBooking(Base):
+    """Cita agendada vinculada a su vídeo inicial y seguimiento adaptativo pre-llamada."""
+
+    __tablename__ = "nurture_bookings"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "appointment_id", name="uq_nurture_booking_tenant_appt"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tenant_id: Mapped[int] = mapped_column(ForeignKey("tenants.id", ondelete="CASCADE"), index=True)
+    appointment_id: Mapped[str] = mapped_column(String(128), index=True)
+    contact_id: Mapped[str | None] = mapped_column(String(128), index=True, nullable=True)
+    contact_name: Mapped[str] = mapped_column(String(255), default="")
+    contact_phone: Mapped[str] = mapped_column(String(64), default="")
+    contact_email: Mapped[str] = mapped_column(String(255), default="")
+    calendar_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    calendar_name: Mapped[str] = mapped_column(String(255), default="")
+
+    booked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    appointment_start: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    appointment_timezone: Mapped[str] = mapped_column(String(64), default="Europe/Madrid")
+
+    lead_context: Mapped[str] = mapped_column(Text, default="")
+    problem_summary: Mapped[str] = mapped_column(Text, default="")
+    first_link_id: Mapped[int | None] = mapped_column(
+        ForeignKey("tracked_content_links.id", ondelete="SET NULL"), nullable=True
+    )
+    first_video_id: Mapped[int | None] = mapped_column(
+        ForeignKey("content_videos.id", ondelete="SET NULL"), nullable=True
+    )
+    email_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    followup_due_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), index=True, nullable=True
+    )
+    followup_policy: Mapped[str] = mapped_column(String(64), default="")
+    followup_reason: Mapped[str] = mapped_column(Text, default="")
+    followup_status: Mapped[str] = mapped_column(
+        String(32), default=FOLLOWUP_PENDING, index=True
+    )
+    followup_sent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    second_link_id: Mapped[int | None] = mapped_column(
+        ForeignKey("tracked_content_links.id", ondelete="SET NULL"), nullable=True
+    )
+    second_video_id: Mapped[int | None] = mapped_column(
+        ForeignKey("content_videos.id", ondelete="SET NULL"), nullable=True
+    )
+
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+    first_link: Mapped["TrackedContentLink | None"] = relationship(foreign_keys=[first_link_id])
+    first_video: Mapped["ContentVideo | None"] = relationship(foreign_keys=[first_video_id])
+    second_link: Mapped["TrackedContentLink | None"] = relationship(foreign_keys=[second_link_id])
+    second_video: Mapped["ContentVideo | None"] = relationship(foreign_keys=[second_video_id])

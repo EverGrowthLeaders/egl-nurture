@@ -37,7 +37,13 @@ async def _redirect_to_login(request: Request, exc: NotAuthenticated):
 
 @app.get("/healthz", include_in_schema=False)
 def healthz() -> dict:
-    return {"status": "ok", "version": __version__, "llm": "live" if settings.llm_enabled else "demo"}
+    return {
+        "status": "ok",
+        "version": __version__,
+        "llm": "live" if settings.llm_enabled else "demo",
+        "provider": settings.llm_provider,
+        "model": settings.active_llm_model,
+    }
 
 
 # Routers (se importan después de crear `templates` para evitar ciclos).

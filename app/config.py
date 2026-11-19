@@ -18,7 +18,12 @@ class Settings(BaseSettings):
     # docker-compose la sobreescribe con la URL de Postgres.
     database_url: str = "sqlite:///./data/library.db"
 
-    # DeepInfra / DeepSeek
+    # OpenAI (preferido si hay OPENAI_API_KEY; por defecto GPT-6.1 Terra)
+    openai_api_key: str = ""
+    openai_model: str = "gpt-6.1-terra"
+    openai_base_url: str = "https://api.openai.com/v1"
+
+    # DeepInfra / DeepSeek (respaldo si no hay OPENAI_API_KEY)
     deepinfra_api_key: str = ""
     deepinfra_model: str = "deepseek-ai/DeepSeek-V4-Flash"
     deepinfra_base_url: str = "https://api.deepinfra.com/v1/openai"
@@ -52,9 +57,25 @@ class Settings(BaseSettings):
         return [c.strip() for c in self.transcript_langs.split(",") if c.strip()]
 
     @property
+    def llm_provider(self) -> str:
+        if self.openai_api_key.strip():
+            return "openai"
+        if self.deepinfra_api_key.strip():
+            return "deepinfra"
+        return "demo"
+
+    @property
+    def active_llm_model(self) -> str:
+        if self.openai_api_key.strip():
+            return self.openai_model.strip() or "gpt-6.1-terra"
+        if self.deepinfra_api_key.strip():
+            return self.deepinfra_model.strip()
+        return "mock"
+
+    @property
     def llm_enabled(self) -> bool:
-        """True si hay API key; si no, la app funciona en modo demo (mock)."""
-        return bool(self.deepinfra_api_key.strip())
+        """True si hay API key (OpenAI o DeepInfra); si no, modo demo (mock)."""
+        return self.llm_provider != "demo"
 
 
 @lru_cache
