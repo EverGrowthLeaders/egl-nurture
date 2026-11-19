@@ -17,6 +17,8 @@ class Base(DeclarativeBase):
 
 def _make_engine():
     url = settings.database_url
+    if url.startswith("postgresql://"):
+        url = "postgresql+psycopg2://" + url[len("postgresql://"):]
     if url.startswith("sqlite"):
         # Asegura que exista la carpeta del fichero .db
         db_path = url.replace("sqlite:///", "")
