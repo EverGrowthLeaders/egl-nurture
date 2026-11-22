@@ -230,6 +230,45 @@ def test_full_api_lifecycle():
         assert comp["followup_status"] == "sent_opened"
         assert client.get("/api/nurture/bookings/due", headers=headers).json() == []
 
+        # Default library UI filter shows only active videos; status=all and status=archived filter accordingly
+        login_resp = client.post(
+            "/login",
+            data={"email": "test@example.com", "password": "test-pass-123"},
+            follow_redirects=False,
+        )
+        assert login_resp.status_code == 303
+
+        archived_ingest = client.post(
+            "/api/videos",
+            headers=headers,
+            json={
+                "url": "https://youtu.be/TEST_ARCH_001",
+                "title": "Video Archivado Oculto",
+                "transcript": "Contenido de prueba archivado.",
+                "auto_approve": False,
+            },
+        ).json()
+        assert client.post(
+            f"/videos/{archived_ingest['id']}/status",
+            data={"status": "archived"},
+            follow_redirects=False,
+        ).status_code == 303
+
+        default_ui = client.get("/")
+        assert default_ui.status_code == 200
+        assert "Cómo evitar no-shows en llamadas B2B" in default_ui.text
+        assert "Video Archivado Oculto" not in default_ui.text
+
+        all_ui = client.get("/?status=all")
+        assert all_ui.status_code == 200
+        assert "Cómo evitar no-shows en llamadas B2B" in all_ui.text
+        assert "Video Archivado Oculto" in all_ui.text
+
+        archived_ui = client.get("/?status=archived")
+        assert archived_ui.status_code == 200
+        assert "Video Archivado Oculto" in archived_ui.text
+        assert "Cómo evitar no-shows en llamadas B2B" not in archived_ui.text
+
         # Delete cleanup
         assert client.delete("/api/nurture/bookings/APPT_123", headers=headers).status_code == 200
 

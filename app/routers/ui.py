@@ -61,13 +61,18 @@ def index(
     tenant: Tenant = Depends(current_tenant),
     db: Session = Depends(get_db),
 ):
+    effective_status = (
+        status
+        if status in (STATUS_PENDING, STATUS_ACTIVE, STATUS_ARCHIVED, "all")
+        else STATUS_ACTIVE
+    )
     stmt = (
         select(ContentVideo)
         .where(ContentVideo.tenant_id == tenant.id)
         .order_by(ContentVideo.created_at.desc())
     )
-    if status in (STATUS_PENDING, STATUS_ACTIVE, STATUS_ARCHIVED):
-        stmt = stmt.where(ContentVideo.status == status)
+    if effective_status in (STATUS_PENDING, STATUS_ACTIVE, STATUS_ARCHIVED):
+        stmt = stmt.where(ContentVideo.status == effective_status)
     if q:
         stmt = stmt.where(ContentVideo.title.ilike(f"%{q}%"))
     videos = db.execute(stmt.options(selectinload(ContentVideo.tags))).scalars().all()
@@ -80,7 +85,9 @@ def index(
         ).all()
     )
     return templates.TemplateResponse(
-        request, "index.html", _ctx(request, tenant, videos=videos, counts=counts, status=status, q=q or "")
+        request,
+        "index.html",
+        _ctx(request, tenant, videos=videos, counts=counts, status=effective_status, q=q or ""),
     )
 
 
