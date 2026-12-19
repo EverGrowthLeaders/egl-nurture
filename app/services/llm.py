@@ -64,6 +64,20 @@ def _is_reasoning_style_model(model: str) -> bool:
     return low.startswith(("gpt-5", "gpt-6", "o1", "o3", "o4"))
 
 
+def _extract_content(data: dict) -> str | None:
+    """Extrae el texto de la respuesta tolerando formatos distintos (content str/lista, sin 'content')."""
+    try:
+        msg = (data.get("choices") or [{}])[0].get("message") or {}
+    except (AttributeError, IndexError, TypeError):
+        return None
+    content = msg.get("content")
+    if isinstance(content, list):
+        content = "".join(p.get("text", "") for p in content if isinstance(p, dict))
+    if isinstance(content, str) and content.strip():
+        return content
+    return None
+
+
 def _chat(system: str, user: str, *, temperature: float = 0.3, max_tokens: int = 1200) -> dict:
     """Llama a OpenAI (preferido) o DeepInfra y devuelve JSON parseado."""
     provider = settings.llm_provider
@@ -99,16 +113,27 @@ def _chat(system: str, user: str, *, temperature: float = 0.3, max_tokens: int =
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
     }
-    try:
-        resp = httpx.post(url, json=payload, headers=headers, timeout=settings.request_timeout)
-        resp.raise_for_status()
-        content = resp.json()["choices"][0]["message"]["content"]
-    except httpx.HTTPStatusError as err:
-        raise LLMError(
-            f"{provider_label} ({model}) respondió {err.response.status_code}: {err.response.text[:300]}"
-        ) from err
-    except (httpx.HTTPError, KeyError, IndexError) as err:
-        raise LLMError(f"Fallo llamando a {provider_label} ({model}): {err}") from err
+    content = None
+    last_err: Exception | None = None
+    for attempt in range(2):
+        try:
+            resp = httpx.post(url, json=payload, headers=headers, timeout=settings.request_timeout)
+            resp.raise_for_status()
+            content = _extract_content(resp.json())
+        except httpx.HTTPStatusError as err:
+            raise LLMError(
+                f"{provider_label} ({model}) respondió {err.response.status_code}: {err.response.text[:300]}"
+            ) from err
+        except (httpx.HTTPError, ValueError) as err:
+            last_err = err
+        if content:
+            break
+        if last_err is None:
+            last_err = ValueError("respuesta sin contenido")
+        # Segundo intento: sin response_format (algunos modelos/proxies no lo respetan).
+        payload.pop("response_format", None)
+    if not content:
+        raise LLMError(f"Fallo llamando a {provider_label} ({model}): {last_err}") from last_err
     return _parse_json(content)
 
 
@@ -169,7 +194,13 @@ def recommend_video(*, lead_context: str, candidates: list[dict]) -> dict:
         f"DIAGNÓSTICO DEL LEAD:\n{lead_context}\n\n"
         f"BIBLIOTECA DE VÍDEOS DISPONIBLES:\n" + "\n".join(lines)
     )
-    data = _chat(_RECOMMEND_SYSTEM, user, temperature=0.5)
+    try:
+        data = _chat(_RECOMMEND_SYSTEM, user, temperature=0.5)
+    except LLMError:
+        # Que el flujo de nurture no se caiga si el LLM falla: recomendación heurística.
+        fallback = _mock_recommend(lead_context, candidates)
+        fallback["reasoning"] = "[FALLBACK] " + fallback["reasoning"].replace("[DEMO] ", "")
+        return fallback
     return _normalize_recommendation(data, candidates)
 
 
